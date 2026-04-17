@@ -1,0 +1,16 @@
+D:\Python Pycharm\基于LangChain的租金数据分析Agent\rag\docs\README.md	3c9de1dc2f82365ec8628b52f988202c
+D:\Python Pycharm\基于LangChain的租金数据分析Agent\rag\docs\city_background\additional_major_msas.md	2578ea0e0481fc058efc4b2458703a5b
+D:\Python Pycharm\基于LangChain的租金数据分析Agent\rag\docs\city_background\chicago_il.md	c00b01d88b94652c1d42cdf63c5b30f3
+D:\Python Pycharm\基于LangChain的租金数据分析Agent\rag\docs\city_background\dallas_tx.md	d413c3de6164092936e9a2a295df16e7
+D:\Python Pycharm\基于LangChain的租金数据分析Agent\rag\docs\city_background\houston_tx.md	6dd76a787f0ce80d147008deaa2ef275
+D:\Python Pycharm\基于LangChain的租金数据分析Agent\rag\docs\city_background\los_angeles_ca.md	b4e3980c38559ed24e3f7b0c91c4e8c9
+D:\Python Pycharm\基于LangChain的租金数据分析Agent\rag\docs\city_background\new_york_ny.md	e1c8d9889108924736a3dd4f00829505
+D:\Python Pycharm\基于LangChain的租金数据分析Agent\rag\docs\data_scope\msa_definition.md	5f5c223eb185a1d31af257abffd3ba2f
+D:\Python Pycharm\基于LangChain的租金数据分析Agent\rag\docs\data_scope\project_rent_data_scope.md	d95f36ff854784a8f96e43b7d9b6273f
+D:\Python Pycharm\基于LangChain的租金数据分析Agent\rag\docs\data_scope\zori_data_scope.md	457cbf03d0906ca188bbf11bd93f2cce
+D:\Python Pycharm\基于LangChain的租金数据分析Agent\rag\docs\macro\housing_supply_constraints.md	5451394dededfece8b6c85436140bc3d
+D:\Python Pycharm\基于LangChain的租金数据分析Agent\rag\docs\macro\market_rent_and_inflation.md	ab17016afc1e199a02536d5a1972583b
+D:\Python Pycharm\基于LangChain的租金数据分析Agent\rag\docs\macro\us_rental_market_background.md	9f1e0f7fcb9ca5d1e78078b9b1fe0739
+D:\Python Pycharm\基于LangChain的租金数据分析Agent\rag\docs\policy\california_tenant_protection.md	f48cc19b7ca4bb9cfa4e80644b4e8c94
+D:\Python Pycharm\基于LangChain的租金数据分析Agent\rag\docs\policy\new_york_rent_regulation.md	2584622f87a344a4b306a5edd647fe42
+D:\Python Pycharm\基于LangChain的租金数据分析Agent\rag\docs\retrieval_notes\common_user_questions.md	2c878f303eddad59eb21fb8fabb5a345
