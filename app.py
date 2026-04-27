@@ -1,11 +1,7 @@
 import streamlit as st
-from agent.react_agent import ReactAgent
-from utils.paths import get_abs_path
-from utils.before_tools_handler import city_name_mapping, city_english_name_mapping, state_name_mapping
-from datetime import datetime
 import os
-import pandas as pd
 import time
+import requests
 
 # 页面基础配置
 # 必须放在其它 Streamlit 页面组件之前执行
@@ -14,11 +10,108 @@ st.set_page_config(
     layout="wide"
 )
 
-# 报告保存目录
-# 用户明确要求生成报告时，将最终生成的 Markdown报告保存到该目录中
-REPORT_DIR = get_abs_path("download_report")
-os.makedirs(REPORT_DIR, exist_ok=True)
-DATA_PATH = get_abs_path("data/rent_long.csv")
+# FastAPI 服务地址候选项。
+# 说明：
+# 1. 如果用户显式配置了环境变量 RENT_ANALYSIS_API_BASE_URL，则优先使用该地址。
+# 2. 如果没有配置环境变量，则优先尝试常见本地端口 8000。
+# 3. 如果 8000 不可用，再尝试我们调试时经常使用的 8001。
+API_BASE_URL_ENV = os.getenv("RENT_ANALYSIS_API_BASE_URL", "").strip()
+API_BASE_URL_CANDIDATES = [url for url in [API_BASE_URL_ENV, "http://127.0.0.1:8000", "http://127.0.0.1:8001"] if url]
+
+# 统一的接口超时时间。
+# 问答与报告接口会触发模型调用，因此这里不使用太短的超时。
+API_TIMEOUT_SECONDS = 180
+
+
+@st.cache_data(ttl=60)
+def resolve_api_base_url():
+    """
+    自动解析当前应当连接的 FastAPI 服务地址。
+
+    设计原因：
+    1. Streamlit 页面已经改为通过 HTTP 请求调用 FastAPI。
+    2. 本地开发时，FastAPI 可能运行在 8000，也可能临时运行在 8001。
+    3. 为了避免每次改端口都去改前端代码，这里会自动探测可用地址。
+
+    返回值：
+        可用的 FastAPI 基础地址，例如 http://127.0.0.1:8000
+    """
+    for base_url in API_BASE_URL_CANDIDATES:
+        try:
+            response = requests.get(f"{base_url}/health", timeout=5)
+            if response.ok:
+                return base_url
+        except requests.RequestException:
+            continue
+
+    # 如果所有探测都失败，仍返回第一个候选地址。
+    # 这样在真正报错时，错误信息能明确告诉用户当前尝试连接的是哪个地址。
+    return API_BASE_URL_CANDIDATES[0]
+
+
+def call_fastapi(method: str, path: str, payload: dict | None = None):
+    """
+    统一封装 Streamlit 对 FastAPI 的调用逻辑。
+
+    这样做的好处：
+    1. 页面里不需要到处散落 requests.get / requests.post。
+    2. 所有网络异常、HTTP 错误、后端错误消息都能在这里统一处理。
+
+    参数：
+        method: HTTP 方法，目前只会用到 GET 和 POST。
+        path: 接口路径，例如 /chat、/reports、/metadata/overview。
+        payload: POST 请求体；GET 请求时传 None 即可。
+
+    返回值：
+        FastAPI 返回的 JSON 字典。
+    """
+    base_url = resolve_api_base_url()
+    url = f"{base_url}{path}"
+    method = method.upper()
+
+    try:
+        if method == "GET":
+            response = requests.get(url, timeout=API_TIMEOUT_SECONDS)
+        elif method == "POST":
+            response = requests.post(url, json=payload, timeout=API_TIMEOUT_SECONDS)
+        else:
+            raise ValueError(f"不支持的请求方法：{method}")
+
+        # 先尝试解析 JSON，便于在后端报错时读取 error_message。
+        try:
+            response_data = response.json()
+        except ValueError:
+            response_data = None
+
+        if not response.ok:
+            if isinstance(response_data, dict):
+                error_message = response_data.get("error_message") or response.text
+            else:
+                error_message = response.text
+            raise RuntimeError(f"FastAPI 请求失败（{response.status_code}）：{error_message}")
+
+        if not isinstance(response_data, dict):
+            raise RuntimeError("FastAPI 返回的数据格式不是预期的 JSON 对象。")
+
+        return response_data
+
+    except requests.RequestException as exc:
+        raise RuntimeError(
+            f"无法连接 FastAPI 服务：{base_url}。请先启动后端服务，再刷新当前页面。"
+        ) from exc
+
+
+def stream_text(text: str):
+    """
+    将完整文本包装成逐字输出的生成器。
+
+    FastAPI 当前返回的是完整答案，而不是流式分块结果。
+    为了保留原来页面较自然的“打字机式”展示效果，
+    这里把完整文本拆成字符流再交给 write_stream。
+    """
+    for char in text:
+        time.sleep(0.01)
+        yield char
 
 
 @st.cache_data
@@ -28,22 +121,9 @@ def load_data_overview():
     用于顶部指标卡和侧边栏说明，不参与 Agent 推理
     """
     try:
-        df = pd.read_csv(DATA_PATH, usecols=["region_name", "region_type", "state_name", "date", "rent"])
-        df["date"] = pd.to_datetime(df["date"], errors="coerce")
-
-        msa_df = df[df["region_type"] == "msa"].copy()
-        total_record_count = len(df)
-        rent_missing_count = df["rent"].isna().sum()
-        rent_missing_rate = rent_missing_count / total_record_count * 100 if total_record_count else 0
-
-        return {
-            "start_date": df["date"].min().strftime("%Y-%m-%d"),
-            "end_date": df["date"].max().strftime("%Y-%m-%d"),
-            "msa_count": msa_df["region_name"].nunique(),
-            "state_count": msa_df["state_name"].dropna().nunique(),
-            "missing_rate": f"{rent_missing_rate:.2f}%",
-            "record_count": f"{total_record_count:,}"
-        }
+        # 数据概览改为通过 FastAPI 的 /metadata/overview 获取。
+        # 这样页面层不再直接参与后端数据统计逻辑，前后端职责会更清晰。
+        return call_fastapi("GET", "/metadata/overview")
 
     except Exception:
         return {
@@ -171,136 +251,6 @@ def load_page_style():
         """,
         unsafe_allow_html=True
     )
-
-
-def clean_report_file_name(file_name: str):
-    """
-    清洗报告文件名
-    Windows 文件名不能包含 \\ / : * ? " < > | 这些字符
-    这里用双反斜杠表示 Windows 路径中的反斜杠，避免 Python 将它识别为转义字符
-    """
-    invalid_chars = '\\/:*?"<>|'
-
-    for char in invalid_chars:
-        file_name = file_name.replace(char, "_")
-
-    file_name = file_name.strip()
-
-    # 文件名太长会影响查看，也可能触发路径过长问题，所以只保留前40个字符
-    if len(file_name) > 40:
-        file_name = file_name[:40]
-
-    if not file_name:
-        file_name = "rent_report"
-
-    return file_name
-
-
-def extract_report_subject(prompt: str):
-    """
-    从用户问题中提取报告分析对象
-    优先级：
-    1. 城市，例如 休斯顿、洛杉矶、Houston, TX
-    2. 全美，例如 全美、美国整体、United States
-    3. 州，例如 加州、德州
-    4. 如果都识别不到，使用默认名称 租金
-    """
-    prompt_lower = prompt.lower()
-
-    # 优先识别中文城市名称
-    # 按长度倒序匹配，避免短词先命中影响更长的地名
-    chinese_city_names = sorted(
-        [
-            city_name for city_name, english_name in city_name_mapping.items()
-            if english_name != "United States"
-        ],
-        key=len,
-        reverse=True
-    )
-    for city_name in chinese_city_names:
-        if city_name in prompt:
-            return city_name
-
-    # 再识别英文城市名称
-    # 如果英文城市在映射中有中文名，则用中文名命名；否则使用英文城市名
-    english_city_names = sorted(
-        [
-            city_name for city_name in city_english_name_mapping.keys()
-            if city_name != "United States"
-        ],
-        key=len,
-        reverse=True
-    )
-    for city_name in english_city_names:
-        if city_name.lower() in prompt_lower:
-            return city_english_name_mapping.get(city_name, city_name)
-
-    # 识别全美 / 美国整体
-    # 放在城市后面，是为了避免“洛杉矶和美国整体对比报告”被命名成 全美分析报告
-    us_keywords = ["全美", "美国", "美国整体", "美国全国", "全国", "united states", "u.s.", "us"]
-    for keyword in us_keywords:
-        if keyword.lower() in prompt_lower:
-            return "全美"
-
-    # 识别州名，例如 加州、德州、纽约州
-    state_names = sorted(state_name_mapping.keys(), key=len, reverse=True)
-    for state_name in state_names:
-        if state_name in prompt:
-            return state_name
-
-    return "租金"
-
-
-def build_report_file_name(prompt: str):
-    """
-    生成 Markdown 报告文件名
-    使用“分析对象 + 分析报告 + 年月日”命名，让文件名更规范
-    """
-    report_subject = extract_report_subject(prompt)
-    clean_name = clean_report_file_name(f"{report_subject}分析报告")
-    date_text = datetime.now().strftime("%Y%m%d")
-
-    return f"{clean_name}_{date_text}.md"
-
-
-def get_available_report_file_path(report_file_name: str):
-    """
-    获取可用的报告文件路径
-    如果同名报告已经存在，则自动追加 _1、_2 等序号，避免覆盖旧报告
-    """
-    report_file_path = os.path.join(REPORT_DIR, report_file_name)
-
-    if not os.path.exists(report_file_path):
-        return report_file_path, report_file_name
-
-    file_name_without_ext, file_ext = os.path.splitext(report_file_name)
-    counter = 1
-
-    while True:
-        new_report_file_name = f"{file_name_without_ext}_{counter}{file_ext}"
-        new_report_file_path = os.path.join(REPORT_DIR, new_report_file_name)
-
-        if not os.path.exists(new_report_file_path):
-            return new_report_file_path, new_report_file_name
-
-        counter += 1
-
-
-def save_report_file(report_content: str, prompt: str):
-    """
-    将报告内容保存为 Markdown 文件
-    :param report_content: 报告正文
-    :param prompt: 用户问题，用于生成更清晰的报告文件名
-    :return: 报告文件路径、报告文件名
-    """
-    report_file_name = build_report_file_name(prompt)
-    report_file_path, report_file_name = get_available_report_file_path(report_file_name)
-
-    with open(report_file_path, "w", encoding="utf-8") as f:
-        f.write(report_content)
-
-    return report_file_path, report_file_name
-
 def show_report_download_button(report_content: str, report_file_name: str, button_key: str):
     """
     展示 Markdown 报告下载按钮
@@ -410,9 +360,6 @@ with metric_col_3:
 st.markdown('<div class="rent-section-label">对话分析</div>', unsafe_allow_html=True)
 st.divider()
 
-if "agent" not in st.session_state:
-    st.session_state["agent"] = ReactAgent()
-
 if "message" not in st.session_state:
     st.session_state["message"] = []
 
@@ -436,31 +383,44 @@ if prompt:
     st.chat_message("user").write(prompt)
     st.session_state["message"].append({"role": "user", "content": prompt})
 
-    response_message = []
-    is_report = st.session_state["agent"].is_report_request(prompt)
-
     with st.spinner("思考中..."):
-        res_stream = st.session_state["agent"].excute_stream(prompt)
+        try:
+            # 前端统一只调用 /chat。
+            # 报告意图判断、是否保存报告文件、文件名生成等逻辑都交给后端处理，
+            # 这样页面层就不会再重复维护一套业务规则。
+            response_data = call_fastapi(
+                "POST",
+                "/chat",
+                {
+                    "query": prompt,
+                    "return_debug": False,
+                }
+            )
+            assistant_content = response_data["answer"].strip()
+            assistant_message = {
+                "role": "assistant",
+                "content": assistant_content,
+                "is_report": bool(response_data.get("is_report", False)),
+                "report_file_path": response_data.get("report_file_path"),
+                "report_file_name": response_data.get("report_file_name") or "rent_report.md",
+            }
 
-        def capture(generator, cache_list):
-            for chunk in generator:
-                cache_list.append(chunk)
-                for i in chunk:
-                    time.sleep(0.01)
-                    yield i
+            st.chat_message("assistant").write_stream(stream_text(assistant_content))
+            st.session_state["message"].append(assistant_message)
+            st.rerun()
 
-        st.chat_message("assistant").write_stream(capture(res_stream, response_message))
-        assistant_content = "".join(response_message).strip()
-        assistant_message = {
-            "role": "assistant",
-            "content": assistant_content,
-            "is_report": is_report
-        }
+        except RuntimeError as exc:
+            # 将接口调用失败信息明确展示在当前对话轮次里，
+            # 方便用户区分是后端未启动、接口报错还是网络连接失败。
+            error_text = f"FastAPI 调用失败：{str(exc)}"
+            with st.chat_message("assistant"):
+                st.error(error_text)
 
-        if is_report:
-            report_file_path, report_file_name = save_report_file(assistant_content, prompt)
-            assistant_message["report_file_path"] = report_file_path
-            assistant_message["report_file_name"] = report_file_name
-
-        st.session_state["message"].append(assistant_message)
-        st.rerun()
+            st.session_state["message"].append(
+                {
+                    "role": "assistant",
+                    "content": error_text,
+                    "is_report": False,
+                }
+            )
+            st.rerun()
